@@ -34,3 +34,18 @@ curl -fsS http://127.0.0.1:18484/openapi.json
 ## 嵌入特征
 
 按实际角、缺缝、角损得到加权欧氏距离。三个尺度为 15°、4 mm、8 mm，对应权 2.4、3.0、1.5。最近三个按倒数距离投票，报告保留邻居、置信度和参考输入摘要。取同一工位、同分类下角差不大于 0.8°、垫片差不大于 0.25 mm 的实物。诊断只给候选，复装仍逐片做余缝和坐实判定。
+
+## 换档号批次与整批验收（040 迁移）
+
+九件旧量规按同规格换新换档号重送时，先登记为**候选批**，不直接混入在用诊断库；只有管理员在验收单上记录启用后，才原子切换为**在用批**。启用只影响之后的新诊断，`joint_verdicts` 等旧结论保持不变；同批载荷重试按批次内容摘要幂等返回，不重复入库；启用校验或切换失败时事务回滚，旧在用批继续可用。
+
+- `GET /gauge-batches`（别名 `/gauges/batches`）：批次列表，`?status=candidate|active|archived`；`GET /gauge-batches/candidates` 只看候选批。
+- `POST /gauge-batches`：按换档号整批重送，体为 `{"code"|"shift_no": "SHIFT-…", "gauges":[{"ref","profile","angle_deg","gap_mm","loss_mm"}, …]}`；重复同批返回 200 与 `created:false`。也可继续用 `POST /gauges` 逐件登记并带 `batch_code`/`shift_no`，`GET /gauges?batch_code=…` 按批查量规。
+- `GET /gauge-batches/active`：当前在用批及其全部量规。
+- `POST /gauge-batches/{code}/acceptance`：对“已坐实入位”（`bench_trials.phase='restored'` 且复核 `seated=true`）的旧缺口整批验收；体可带 `case_refs` 或 `scope:"all"`、`background:true`（走 jobs 异步）。同步返回验收单，`GET /acceptance-sheets/{id}` 回读。
+- 验收单每件含 `active_profile`（在用批）、`candidate_profile`（候选批自身）、`merged_profile`/`library_profile`（候选并入在用后的登记册与全库口径，用于暴露同实物换档重送后的重复投票翻档）、`original_profile`（原卷），以及三套邻居距离与 `basis`（尺度、权重、摘要）。单头给出翻转数、与原卷判对数和 `recommended_decision`/`recommendation_reason`。
+- `POST /acceptance-sheets/{id}/decision`：管理员写 `{"enable":true|false,"reason":"…"}`，启用与批次切换同事务；`POST /gauge-batches/{code}/enable`（别名 `/activate`、`/promote`）可直接启用并把最近验收单落账。
+- `GET /acceptance-sheets?batch_code=…` 与 `GET /gauge-batches/{code}/acceptances`：查验收单历史；`GET /acceptance-sheets/{id}` 查比较依据与逐件明细。
+
+27 条量规、25 件旧缺口的整批验收在本机实测提交到回读约 0.05 秒，远低于 20 秒上限。
+

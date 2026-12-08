@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from core.access import allow
 from core.db import transaction
 from domain.benches import InsertForm, bench, catalogue, joint, stock
-from domain.gauges import GaugeForm, reference, register
+from domain.gauges import GaugeForm, gauge_view, reference, register
 
 router = APIRouter(tags=["Replica benches and gauges"])
 
@@ -27,12 +27,21 @@ def joint_detail(code: str, _user=Depends(allow())):
 
 
 @router.get("/gauges")
-def read_gauges(_user=Depends(allow())):
+def read_gauges(batch_code: str | None = Query(default=None),
+                batch: str | None = Query(default=None),
+                _user=Depends(allow())):
     with transaction() as conn:
-        return reference(conn)
+        code = batch_code or batch
+        if code:
+            rows = conn.execute(
+                "SELECT * FROM corner_gauges WHERE batch_code=%s ORDER BY ref LIMIT 500",
+                (code,),
+            ).fetchall()
+            return [gauge_view(row) for row in rows]
+        return [gauge_view(row) for row in reference(conn)]
 
 
 @router.post("/gauges", status_code=201)
-def add_gauge(form: GaugeForm, _user=Depends(allow("admin"))):
+def add_gauge(form: GaugeForm, user=Depends(allow("admin"))):
     with transaction() as conn:
-        return register(conn, form)
+        return register(conn, form, user["username"])

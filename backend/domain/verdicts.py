@@ -5,8 +5,21 @@ from core.errors import DomainError
 from domain.benches import joint
 from domain.candidates import alternatives
 from domain.cases import case
-from domain.gauges import reference
+from domain.gauges import active_batch_code, reference
 from domain.nearest import nearest
+
+
+def active_reference(conn):
+    """启用中的在用批量规；批次机制缺失时回退到全库（兼容旧快照）。"""
+    code = active_batch_code(conn)
+    if code is not None:
+        gauges = conn.execute(
+            "SELECT * FROM corner_gauges WHERE batch_code=%s ORDER BY ref LIMIT 500",
+            (code,),
+        ).fetchall()
+        if gauges:
+            return gauges
+    return reference(conn)
 
 
 def verdict(conn, ref):
@@ -28,7 +41,7 @@ def diagnose(conn, ref):
     query = case(conn, ref, lock=True)
     if conn.execute("SELECT 1 FROM joint_verdicts WHERE case_ref=%s", (ref,)).fetchone():
         return verdict(conn, ref)
-    gauges = reference(conn)
+    gauges = active_reference(conn)
     profile, confidence, neighbors = nearest(query, gauges)
     fingerprint = sha256(json.dumps([query, gauges], sort_keys=True, default=str).encode()).hexdigest()
     origin = joint(conn, query["joint_code"])
